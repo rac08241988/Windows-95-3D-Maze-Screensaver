@@ -95,9 +95,6 @@ void Draw(void)
         glClear(mask);
     }
 
-    // Rotate the palettes of any paletted texures by 1
-    RotateTexturePalettes( gTexEnv, NUM_TEXTURES, 1 );
-
     if (maze_options.eye_view)
     {
         DrawMaze(&vw);
@@ -198,6 +195,8 @@ void RemoveRandomCell(IntPt2 *pos)
         }
     }
 }
+
+static BOOL gInterpSnap;
 
 void NewMaze(void)
 {
@@ -304,44 +303,149 @@ void NewMaze(void)
 
     solve_state = SST_MAZE_GROW;
     firstMaze = FALSE;
+    gInterpSnap = TRUE;  /* do not interpolate across a maze reset */
 }
-
-/**************************************************************************\
-* Step
-*
-* Main draw proc
-*
-\**************************************************************************/
 
 static MazeGoal *found_goal = NULL;
 static int rot_step;
 
-void Step(void *data)
+/* Classic 3D Maze on mid-90s hardware ran at roughly 20–22 frames (and
+   therefore logic steps) per second.  A cell traversal and a 90° turn
+   each take ARC_STEPS (18) logic ticks in slvmaze.c, so 22 Hz gives
+   ~0.82 s per cell and per quarter-turn — the original NT 4 timing,
+   not the 60 Hz “fast motion” of an uncapped modern loop.
+
+   Logic stays at this fixed rate.  Draw() still runs every display
+   frame (up to 240 Hz) with the previous and current states linearly
+   interpolated so motion stays smooth. */
+#define MAZE_LOGIC_HZ     22.0
+#define MAZE_LOGIC_DT     (1.0 / MAZE_LOGIC_HZ)
+
+typedef struct {
+    FxValue x, y;
+    FaAngle ang;
+} ViewSnap;
+
+typedef struct {
+    ViewSnap cam;
+    double   view_rot;
+    float    maze_height;
+    ViewSnap rats[MAX_RATS];
+    FaAngle  special_ang[MAX_SPECIALS];
+    float    special_user3[MAX_SPECIALS];
+    BOOL     valid;
+} RenderSnap;
+
+static RenderSnap gPrevSnap, gCurrSnap;
+
+static float LerpF(float a, float b, float t)
+{
+    return a + (b - a) * t;
+}
+
+/* Shortest-path lerp in degrees, wrapping across 0/360. */
+static double LerpDeg(double a, double b, float t)
+{
+    double d = b - a;
+    while( d > 180.0 )  d -= 360.0;
+    while( d < -180.0 ) d += 360.0;
+    return a + d * (double)t;
+}
+
+/* FaAngle is radians under FX_SINGLE; wrap across the +/- PI boundary
+   and also across the 360-entry LUT if built with integer angles. */
+static FaAngle LerpFa(FaAngle a, FaAngle b, float t)
+{
+    double da = FaFltDegVal(b) - FaFltDegVal(a);
+    while( da > 180.0 )  da -= 360.0;
+    while( da < -180.0 ) da += 360.0;
+    return (FaAngle)FaDeg( FaFltDegVal(a) + da * (double)t );
+}
+
+static void CaptureRenderSnap(RenderSnap *s)
+{
+    int i;
+
+    s->cam.x = vw.pos.x;
+    s->cam.y = vw.pos.y;
+    s->cam.ang = vw.ang;
+    s->view_rot = view_rot;
+    s->maze_height = maze_height;
+    for( i = 0; i < MAX_RATS; i++ )
+    {
+        s->rats[i].x = rats[i].obj.p.x;
+        s->rats[i].y = rats[i].obj.p.y;
+        s->rats[i].ang = rats[i].obj.ang;
+    }
+    for( i = 0; i < MAX_SPECIALS; i++ )
+    {
+        s->special_ang[i] = special_obj[i].ang;
+        s->special_user3[i] = special_obj[i].user3;
+    }
+    s->valid = TRUE;
+}
+
+static void ApplyRenderSnap(const RenderSnap *s)
+{
+    int i;
+
+    vw.pos.x = s->cam.x;
+    vw.pos.y = s->cam.y;
+    vw.ang = s->cam.ang;
+    view_rot = s->view_rot;
+    maze_height = s->maze_height;
+    for( i = 0; i < MAX_RATS; i++ )
+    {
+        rats[i].obj.p.x = s->rats[i].x;
+        rats[i].obj.p.y = s->rats[i].y;
+        rats[i].obj.ang = s->rats[i].ang;
+    }
+    for( i = 0; i < MAX_SPECIALS; i++ )
+    {
+        special_obj[i].ang = s->special_ang[i];
+        special_obj[i].user3 = s->special_user3[i];
+    }
+}
+
+static void ApplyLerpedSnap(const RenderSnap *a, const RenderSnap *b, float t)
+{
+    int i;
+
+    if( t < 0.0f ) t = 0.0f;
+    if( t > 1.0f ) t = 1.0f;
+    if( !a->valid || t <= 0.0f )
+    {
+        ApplyRenderSnap(a->valid ? a : b);
+        return;
+    }
+    if( t >= 1.0f )
+    {
+        ApplyRenderSnap(b);
+        return;
+    }
+
+    vw.pos.x = (FxValue)LerpF((float)a->cam.x, (float)b->cam.x, t);
+    vw.pos.y = (FxValue)LerpF((float)a->cam.y, (float)b->cam.y, t);
+    vw.ang = LerpFa(a->cam.ang, b->cam.ang, t);
+    view_rot = LerpDeg(a->view_rot, b->view_rot, t);
+    maze_height = LerpF(a->maze_height, b->maze_height, t);
+    for( i = 0; i < MAX_RATS; i++ )
+    {
+        rats[i].obj.p.x = (FxValue)LerpF((float)a->rats[i].x, (float)b->rats[i].x, t);
+        rats[i].obj.p.y = (FxValue)LerpF((float)a->rats[i].y, (float)b->rats[i].y, t);
+        rats[i].obj.ang = LerpFa(a->rats[i].ang, b->rats[i].ang, t);
+    }
+    for( i = 0; i < MAX_SPECIALS; i++ )
+    {
+        special_obj[i].ang = LerpFa(a->special_ang[i], b->special_ang[i], t);
+        special_obj[i].user3 = LerpF(a->special_user3[i], b->special_user3[i], t);
+    }
+}
+
+static void LogicTick(void)
 {
     int i;
     MazeGoal *goal;
-    static LARGE_INTEGER freq = {0};
-    static LARGE_INTEGER last = {0};
-    static double accum = 0.0;
-    const double step_dt = 1.0 / 60.0;
-    int nsteps = 0;
-    LARGE_INTEGER now;
-
-    if( freq.QuadPart == 0 ) {
-        QueryPerformanceFrequency( &freq );
-        QueryPerformanceCounter( &last );
-        accum = step_dt;
-    }
-    QueryPerformanceCounter( &now );
-    accum += (double)(now.QuadPart - last.QuadPart) / (double)freq.QuadPart;
-    last = now;
-    if( accum > 0.10 )
-        accum = 0.10;
-
-    while( accum >= step_dt && nsteps < 3 )
-    {
-    accum -= step_dt;
-    nsteps++;
 
     switch(solve_state)
     {
@@ -357,7 +461,7 @@ void Step(void *data)
             SolveMazeStep(&rats[i].vw, &rats[i].sol);
             UpdateRatPosition(&rats[i]);
         }
-        
+
         goal = SolveMazeStep(&vw, &sol);
         if (goal == &maze_goals[GOAL_END])
         {
@@ -378,7 +482,7 @@ void Step(void *data)
             solve_state = SST_SOLVING;
         }
         break;
-        
+
     case SST_MAZE_SHRINK:
         maze_height -= .025f;
         if (maze_height <= 0.0f)
@@ -395,7 +499,7 @@ void Step(void *data)
 
             sp_obj = (Object *)found_goal->user;
             RemoveObject(sp_obj);
-            
+
             solve_state = SST_SOLVING;
             ngoals--;
             if (found_goal < maze_goals+ngoals)
@@ -420,7 +524,7 @@ void Step(void *data)
 
     for (i = 0; i < MAX_SPECIALS; i++)
     {
-        // Increment rotations of any specials still present in the maze
+        /* Increment rotations of any specials still present in the maze */
         if (special_obj[i].cell != NULL)
         {
             special_obj[i].ang = FaAdd(special_obj[i].ang,
@@ -428,9 +532,69 @@ void Step(void *data)
             special_obj[i].user3 += special_obj[i].user2;
         }
     }
-    } /* while paced steps */
 
+    /* Palette animation is a discrete 8-bit rotation — pace it with the
+       logic tick, not the display refresh, or psychedelic textures race. */
+    RotateTexturePalettes( gTexEnv, NUM_TEXTURES, 1 );
+}
+
+
+/**************************************************************************\
+* Step
+*
+* Called once per displayed frame.  Maze logic runs at a fixed 22 Hz;
+* this routine always ends by drawing an interpolated frame so the
+* picture stays smooth at the monitor's refresh rate.
+*
+\**************************************************************************/
+
+void Step(void *data)
+{
+    static LARGE_INTEGER freq = {0};
+    static LARGE_INTEGER last = {0};
+    static double accum = 0.0;
+    const double step_dt = MAZE_LOGIC_DT;
+    int nsteps = 0;
+    LARGE_INTEGER now;
+    float alpha;
+
+    if( freq.QuadPart == 0 ) {
+        QueryPerformanceFrequency( &freq );
+        QueryPerformanceCounter( &last );
+        accum = 0.0;
+        /* Build the first maze immediately so the first Draw is valid. */
+        LogicTick();
+        CaptureRenderSnap( &gCurrSnap );
+        gPrevSnap = gCurrSnap;
+        gInterpSnap = FALSE;
+    }
+    QueryPerformanceCounter( &now );
+    accum += (double)(now.QuadPart - last.QuadPart) / (double)freq.QuadPart;
+    last = now;
+    /* Catch-up cap: ~3 logic ticks, so a hitch does not fast-forward. */
+    if( accum > step_dt * 3.0 )
+        accum = step_dt * 3.0;
+
+    while( accum >= step_dt && nsteps < 3 )
+    {
+        accum -= step_dt;
+        nsteps++;
+
+        if( !gInterpSnap )
+            gPrevSnap = gCurrSnap;
+        LogicTick();
+        CaptureRenderSnap( &gCurrSnap );
+        if( gInterpSnap )
+        {
+            gPrevSnap = gCurrSnap;
+            gInterpSnap = FALSE;
+        }
+    }
+
+    alpha = (float)(accum / step_dt);
+    ApplyLerpedSnap( &gPrevSnap, &gCurrSnap, alpha );
     Draw();
+    ApplyRenderSnap( &gCurrSnap );
 }
 
 
@@ -834,4 +998,14 @@ maze_Init( void *data )
     maze_walls_list = glGenLists(1);
     
     UpdateModes();
+
+    /* Lock presentation to the monitor refresh (240 Hz on this machine)
+       so the idle render loop in GLSCRNSV.CXX is not an uncapped spin. */
+    {
+        typedef BOOL (WINAPI *PFNWGLSWAPINTERVALEXTPROC)(int);
+        PFNWGLSWAPINTERVALEXTPROC pSwapInterval =
+            (PFNWGLSWAPINTERVALEXTPROC) wglGetProcAddress("wglSwapIntervalEXT");
+        if( pSwapInterval )
+            pSwapInterval(1);
+    }
 }

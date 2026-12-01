@@ -57,7 +57,8 @@ typedef struct _Object
     int draw_style;
     int draw_arg;
     TEX_ENV *pTexEnv;  // ptr to texture environment
-    int user1, user2, user3;
+    int user1, user2;
+    float user3;  /* pitch degrees (interpolated at display rate) */
     struct _Object *next;
     struct _Cell *cell;
 } Object;

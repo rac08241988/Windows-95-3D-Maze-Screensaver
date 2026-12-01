@@ -69,7 +69,7 @@ static BOOL bPowerSaveEnabled();
 static int
 GLDoScreenSave( int winType, LPARAM lParam )
 {
-    MSG msg;
+    MSG msg = {0};
 
     // Create screen saver instance - this calls ss_Init()
     SCRNSAVE ss( winType, lParam );
@@ -88,10 +88,28 @@ GLDoScreenSave( int winType, LPARAM lParam )
         SendMessage( ss.psswMain->hwnd, SS_WM_START, 0, 0 );
 #endif
 
-        while( GetMessage( &msg, NULL, 0, 0 ) )
+        /* Drain the queue, then render. Vsync (wglSwapIntervalEXT(1)
+           in maze_Init) caps presentation to the monitor refresh, so
+           this stays silky on a 240 Hz display without a 16 ms timer cap.
+           WM_TIMER is ignored here so we do not draw twice per tick. */
+        for( ;; )
         {
-            TranslateMessage( &msg );
-            DispatchMessage( &msg );
+            while( PeekMessage( &msg, NULL, 0, 0, PM_REMOVE ) )
+            {
+                if( msg.message == WM_QUIT )
+                {
+                    UnloadPwdDLL();
+                    return (int) msg.wParam;
+                }
+                if( msg.message == WM_TIMER )
+                    continue;
+                TranslateMessage( &msg );
+                DispatchMessage( &msg );
+            }
+            if( gpss && gpss->psswMain )
+                gpss->psswMain->UpdateWindow();
+            else
+                WaitMessage();
         }
     }
 
@@ -100,7 +118,7 @@ GLDoScreenSave( int winType, LPARAM lParam )
     // free password-handling DLL if loaded
     UnloadPwdDLL();
 
-    return msg.wParam;
+    return 0;
 }
 
 /**************************************************************************\

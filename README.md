@@ -11,14 +11,14 @@ The original 3D Maze screensaver and its assets are © Microsoft Corporation. Th
 - The 3D view used `gluPerspective(..., 1, ...)` — a **square** aspect ratio — so a 16:9 monitor looked like stretched or letterboxed 4:3.
 - "Full Screen" (`TurboMode`) drew into a **320×200** buffer and stretched it. That stretch path is unreliable on modern Windows and NVIDIA drivers, and often leaves a small 4:3 picture with black bars.
 - Wall, floor, ceiling, and sprite textures used **8-bit paletted OpenGL** (`GL_EXT_paletted_texture`). Current GPUs do not implement this reliably, which is why walls can turn into the grey ceiling tile, or the rat / smiley / OpenGL logo can go white or blocky.
-- Movement is one maze step per draw. On a 240 Hz display with an uncapped loop, the maze races through itself.
+- Movement is one maze step per draw. On a 240 Hz display, an uncapped or 60 Hz step loop races through the maze (~2.5–3× the classic speed).
 
 ## Fixes in this build
 
 1. **True 16:9 (Hor+)** — the projection uses the real window aspect `(width / height)`, so 2560×1440 (and any other aspect) is a wider native view, not stretched 4:3 and not letterboxed.
 2. **Native-resolution Full Screen** — with Full Screen checked, the maze renders at the actual desktop resolution instead of stretching 320×200. Windowed / size-slider (floater) mode still works.
 3. **RGBA textures for modern GPUs** — paletted `TEX_A8` / `GL_COLOR_INDEX` uploads are expanded to `GL_BGRA` / `GL_RGBA`. Transparency on the start button, smiley, and OpenGL logo is preserved. Psychedelic / animated textures still cycle by rotating the palette in software and re-uploading. Each surface uses its own texture object so walls no longer swap with the ceiling.
-4. **Classic speed on 240 Hz** — movement and animation are paced at **60 steps per second** (high-resolution timer + delta time), matching the NT 4 SDK's intended cap, instead of the monitor refresh rate.
+4. **Classic speed, high frame rate** — maze logic (walking, turning, flipping, rats, spinning objects, palette animation) runs at a fixed **22 steps per second**, matching the classic Windows 95 / NT 4 feel (~0.82 s to cross a cell or complete a 90° turn). Each displayed frame **interpolates** between the previous and current logic states, and the render loop is vsync-locked so the picture stays silky at the monitor refresh (up to 240 Hz). Drawing is never throttled down to 22 FPS.
 
 The original **Maze Setup** dialog (`ssmaze.scr /c`, or Settings in Screen Saver Settings) is unchanged: wall / floor / ceiling textures (including custom 128×128 BMPs), Full Screen, Size, overlay map, rat, and image quality.
 
