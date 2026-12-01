@@ -1,4 +1,4 @@
-# 3D Maze Widescreen
+# Classic 90s Windows 95 / 98 3D Maze Screensaver (16:9 Widescreen)
 
 A faithful Windows port of Microsoft's classic **3D Maze** screensaver (`ssmaze.scr`) from the Windows NT 4.0 SDK, patched so it looks and plays correctly on modern PCs.
 
@@ -24,7 +24,7 @@ The original **Maze Setup** dialog (`ssmaze.scr /c`, or Settings in Screen Saver
 
 ## Install (Windows 10 / 11)
 
-1. Download `ssmaze.scr` from the [latest Release](https://github.com/rac08241988/3DMaze-Widescreen/releases).
+1. Download `ssmaze.scr` from the [latest Release](https://github.com/rac08241988/Windows-95-3D-Maze-Screensaver/releases).
 2. Copy it to `C:\Windows\System32\ssmaze.scr` (replaces the old 32-bit Windows 2000 file if you already had one there). You will need administrator permission.
 3. Open **Screen Saver Settings** (Settings → Personalization → Lock screen → Screen saver, or run `control desk.cpl,,@screensaver`).
 4. Choose **3D Maze**, click **Settings** if you want to tweak it, then **Preview**.
