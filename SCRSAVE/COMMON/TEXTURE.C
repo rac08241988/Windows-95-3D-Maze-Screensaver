@@ -359,7 +359,9 @@ ProcessTexture( TEXTURE *pTex )
         // Default attributes for texObj
         SetDefaultTextureParams();
 
-        glTexImage2D( GL_TEXTURE_2D, 0, pTex->components,
+        glTexImage2D( GL_TEXTURE_2D, 0,
+                      (pTex->components == 4 || pTex->format == GL_BGRA_EXT || pTex->format == GL_RGBA)
+                          ? GL_RGBA : pTex->components,
                       pTex->width, pTex->height, 0, pTex->format,
                       GL_UNSIGNED_BYTE, pTex->data );
         
@@ -396,6 +398,7 @@ ProcessTkTexture( AUX_RGBImageRec *image, TEXTURE *pTex )
     pTex->data = image->data;
     pTex->pal_size = 0;
     pTex->pal = NULL;
+    pTex->index_data = NULL;
 
     if( ProcessTexture( pTex ) )
     {
@@ -518,6 +521,39 @@ ss_SetTexturePalette( TEXTURE *pTex, int index )
 {
     if( pTex == NULL )
         return;
+
+    /* Software path: rebuild an RGBA (BGRA) image from rotated palette. */
+    if( pTex->index_data && pTex->pal && pTex->data &&
+        pTex->format != GL_COLOR_INDEX && pTex->pal_size > 0 )
+    {
+        int i, size, start, mask;
+        DWORD *dst;
+        BYTE *src;
+
+        size = pTex->width * pTex->height;
+        start = index & (pTex->pal_size - 1);
+        mask = pTex->pal_size - 1;
+        /* pal_size is 256 (power of two); if not, fall back to modulo. */
+        dst = (DWORD *) pTex->data;
+        src = pTex->index_data;
+        if( (pTex->pal_size & mask) == 0 )
+        {
+            for( i = 0; i < size; i++ )
+                dst[i] = ((DWORD *)pTex->pal)[ (src[i] + start) & mask ];
+        }
+        else
+        {
+            for( i = 0; i < size; i++ )
+                dst[i] = ((DWORD *)pTex->pal)[ (src[i] + start) % pTex->pal_size ];
+        }
+
+        if( gbTextureObjects && pTex->texObj )
+            glBindTexture( GL_TEXTURE_2D, pTex->texObj );
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, pTex->width, pTex->height,
+                         pTex->format, GL_UNSIGNED_BYTE, pTex->data );
+        return;
+    }
 
     if( gbTextureObjects )
         ss_SetTexture( pTex );
@@ -694,9 +730,18 @@ ss_DeleteTexture( TEXTURE *pTex )
     if (pTex->pal != NULL)
     {
         free(pTex->pal);
+        pTex->pal = NULL;
+    }
+    if( pTex->index_data )
+    {
+        free( pTex->index_data );
+        pTex->index_data = NULL;
     }
     if( pTex->data )
+    {
         free( pTex->data );
+        pTex->data = NULL;
+    }
 }
 
 
@@ -742,6 +787,15 @@ ss_PalettedTextureEnabled( void )
 BOOL
 ss_QueryPalettedTextureEXT( void )
 {
+    /* Modern GPUs (including NVIDIA RTX) do not reliably implement
+       GL_EXT_paletted_texture. Always use RGBA expansion instead so
+       wall/floor/ceiling/sprites never bind the wrong palette. */
+    pfnColorTableEXT = NULL;
+    pfnColorSubTableEXT = NULL;
+    gbPalettedTexture = FALSE;
+    return FALSE;
+
+    /* Original query kept below for reference but is unreachable.
     PFNGLGETCOLORTABLEPARAMETERIVEXTPROC pfnGetColorTableParameterivEXT;
     int size;
 
@@ -771,6 +825,7 @@ ss_QueryPalettedTextureEXT( void )
         return FALSE;
 
     return gbPalettedTexture=TRUE;
+    */
 }
 
 

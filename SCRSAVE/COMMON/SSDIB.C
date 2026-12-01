@@ -358,6 +358,7 @@ BOOL ss_DIBImageLoad(PVOID pv, TEXTURE *ptex)
     ptex->data = pjTKBits;
     ptex->pal_size = 0;
     ptex->pal = NULL;
+    ptex->index_data = NULL;
 
     fSuccess = TRUE;
     

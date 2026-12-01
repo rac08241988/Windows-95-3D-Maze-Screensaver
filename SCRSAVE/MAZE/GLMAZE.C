@@ -320,6 +320,28 @@ void Step(void *data)
 {
     int i;
     MazeGoal *goal;
+    static LARGE_INTEGER freq = {0};
+    static LARGE_INTEGER last = {0};
+    static double accum = 0.0;
+    const double step_dt = 1.0 / 60.0;
+    int nsteps = 0;
+    LARGE_INTEGER now;
+
+    if( freq.QuadPart == 0 ) {
+        QueryPerformanceFrequency( &freq );
+        QueryPerformanceCounter( &last );
+        accum = step_dt;
+    }
+    QueryPerformanceCounter( &now );
+    accum += (double)(now.QuadPart - last.QuadPart) / (double)freq.QuadPart;
+    last = now;
+    if( accum > 0.10 )
+        accum = 0.10;
+
+    while( accum >= step_dt && nsteps < 3 )
+    {
+    accum -= step_dt;
+    nsteps++;
 
     switch(solve_state)
     {
@@ -396,8 +418,6 @@ void Step(void *data)
         break;
     }
 
-    Draw();
-
     for (i = 0; i < MAX_SPECIALS; i++)
     {
         // Increment rotations of any specials still present in the maze
@@ -408,7 +428,11 @@ void Step(void *data)
             special_obj[i].user3 += special_obj[i].user2;
         }
     }
+    } /* while paced steps */
+
+    Draw();
 }
+
 
 void UpdateModes(void)
 {
@@ -550,8 +574,9 @@ LoadTextures(void)
                 if( !ss_LoadTextureResource( pTexRes, pTex ) )
                     continue; 
     
-                if( ss_PalettedTextureEnabled() &&
-                    (pTexRes->type == TEX_A8) )
+                /* Animate A8 textures even without GL_EXT_paletted_texture
+                   (software palette rotation uploads RGBA). */
+                if( pTexRes->type == TEX_A8 )
                 {
                     pTexEnv->bPalRot = TRUE;
                     pTexEnv->iPalRot = ss_iRand( 0xff );
@@ -636,7 +661,8 @@ void UseTextureEnv( TEX_ENV *pTexEnv )
 void
 RotateTexturePalettes( TEX_ENV *pTexEnv, int count, int iRot )
 {
-    if( !ss_PalettedTextureEnabled() || !pTexEnv )
+    /* Software RGBA path still supports palette rotation via index_data. */
+    if( !pTexEnv )
         return;
 
 
@@ -732,10 +758,10 @@ ss_Init( void )
     // Currently stretch and floater mutex
     gssc.bDoubleBuf = TRUE; // will get turned off if stretch used
     if( gbTurboMode ) {
-        // We stretch out the drawing area to the full size of the main window
+        /* Full Screen: render natively at the desktop resolution.
+           Do not stretch a 320x200 buffer (broken on modern Windows/GPUs). */
         gssc.bFloater = FALSE;
-        gssc.bStretch = TRUE;
-        InitStretchInfo( &gssc.stretchInfo );
+        gssc.bStretch = FALSE;
     } else {
         // A static centered floating window is created in the main window
         FLOATER_INFO *pFloater = &gssc.floaterInfo;

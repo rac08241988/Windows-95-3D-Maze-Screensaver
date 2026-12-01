@@ -192,6 +192,7 @@ BOOL ss_RGBImageLoad( PVOID pv, TEXTURE *ptex )
     ptex->components = 3;
     ptex->pal_size = 0;
     ptex->pal = NULL;
+    ptex->index_data = NULL;
     RawImageGetData(raw, ptex);
     RawImageClose(raw);
     return TRUE;

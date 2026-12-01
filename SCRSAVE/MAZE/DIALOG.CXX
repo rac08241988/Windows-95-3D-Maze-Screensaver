@@ -530,7 +530,7 @@ ss_ConfigInit( HWND hDlg )
 *
 \**************************************************************************/
 
-BOOL ScreenSaverConfigureDialog(HWND hDlg, UINT message,
+BOOL WINAPI ScreenSaverConfigureDialog(HWND hDlg, UINT message,
                                 WPARAM wParam, LPARAM lParam)
 {
     int wTmp, surface;

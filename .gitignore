@@ -1,10 +1,14 @@
 .vs/
 output/
+obj/
+release-bin/
 *.idb
 *.pdb
 *.scr
 *.obj
 *.exe
+*.lib
+*.exp
 *.tlog
 *.res
 *.ilk
@@ -12,3 +16,4 @@ output/
 *.recipe
 *.iobj
 *.ipdb
+*.user

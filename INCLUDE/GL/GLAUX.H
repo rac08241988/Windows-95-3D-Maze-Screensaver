@@ -268,22 +268,22 @@ void APIENTRY auxCloseWindow(void);
 void APIENTRY auxQuit(void);
 void APIENTRY auxSwapBuffers(void);
 
-typedef void (CALLBACK* AUXMAINPROC)(void);
+typedef void (*AUXMAINPROC)(void);
 void APIENTRY auxMainLoop(AUXMAINPROC);
 
-typedef void (CALLBACK* AUXEXPOSEPROC)(int, int);
+typedef void (*AUXEXPOSEPROC)(int, int);
 void APIENTRY auxExposeFunc(AUXEXPOSEPROC);
 
-typedef void (CALLBACK* AUXRESHAPEPROC)(GLsizei, GLsizei);
+typedef void (*AUXRESHAPEPROC)(GLsizei, GLsizei);
 void APIENTRY auxReshapeFunc(AUXRESHAPEPROC);
 
-typedef void (CALLBACK* AUXIDLEPROC)(void);
+typedef void (*AUXIDLEPROC)(void);
 void APIENTRY auxIdleFunc(AUXIDLEPROC);
 
-typedef void (CALLBACK* AUXKEYPROC)(void);
+typedef void (*AUXKEYPROC)(void);
 void APIENTRY auxKeyFunc(int, AUXKEYPROC);
 
-typedef void (CALLBACK* AUXMOUSEPROC)(AUX_EVENTREC *);
+typedef void (*AUXMOUSEPROC)(AUX_EVENTREC *);
 void APIENTRY auxMouseFunc(int, int, AUXMOUSEPROC);
 
 int  APIENTRY auxGetColorMapSize(void);

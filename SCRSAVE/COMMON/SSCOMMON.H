@@ -97,6 +97,7 @@ typedef struct {
     int     pal_size;
     int     iPalRot;         // current palette rotation (not used yet)
     RGBQUAD *pal;
+    unsigned char *index_data; // 8-bit indices for software palette rotation
 } TEXTURE, *HTEXTURE;
 
 #ifndef GL_EXT_paletted_texture
@@ -166,13 +167,13 @@ enum {
 };
 
 // Callback function defines
-typedef void (CALLBACK* SSINITPROC)( void *);
-typedef void (CALLBACK* SSRESHAPEPROC)(int, int, void *);
-typedef void (CALLBACK* SSREPAINTPROC)( LPRECT, void *);
-typedef void (CALLBACK* SSUPDATEPROC)( void *);
-typedef void (CALLBACK* SSFINISHPROC)( void *);
-typedef void (CALLBACK* SSFLOATERFAILPROC)(void *);
-typedef void (CALLBACK* SSFLOATERBOUNCEPROC)( void *);
+typedef void (*SSINITPROC)( void *);
+typedef void (*SSRESHAPEPROC)(int, int, void *);
+typedef void (*SSREPAINTPROC)( LPRECT, void *);
+typedef void (*SSUPDATEPROC)( void *);
+typedef void (*SSFINISHPROC)( void *);
+typedef void (*SSFLOATERFAILPROC)(void *);
+typedef void (*SSFLOATERBOUNCEPROC)( void *);
 
 // Defines for pixel format (internal use)
 #define SS_DOUBLEBUF_BIT    (1 << 0)
@@ -220,7 +221,7 @@ typedef struct {
     MOTION_INFO     motionInfo;
 } CHILD_INFO;
 
-typedef void (CALLBACK* SSCHILDSIZEPROC)( ISIZE *, CHILD_INFO * );
+typedef void (*SSCHILDSIZEPROC)( ISIZE *, CHILD_INFO * );
 
 // Size and motion attributes of the OpenGL window that floats around.
 typedef struct {

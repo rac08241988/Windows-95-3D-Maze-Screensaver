@@ -5,6 +5,8 @@
 
 #define VIEW_ANG 90
 
+extern float gfAspect;
+
 float maze_height;
 double view_rot;
 int maze_walls_list;
@@ -941,7 +943,8 @@ void Render(MazeView *vw)
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glRotated(view_rot, 0, 0, 1);
-    gluPerspective(VIEW_ANG, 1, .01, 100);
+    /* Hor+ widescreen: use the real window aspect, not a hardcoded 1:1 view. */
+    gluPerspective(VIEW_ANG, gfAspect > 0.0f ? (double)gfAspect : 1.0, .01, 100);
     viewHeight = 0.5f;
     gluLookAt(FxFlt(vw->pos.x), FxFlt(vw->pos.y), viewHeight,
               FxFlt(at.x), FxFlt(at.y), viewHeight,

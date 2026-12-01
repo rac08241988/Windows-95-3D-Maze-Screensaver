@@ -31,10 +31,12 @@ static HINSTANCE hInstance = 0;
 
 BOOL ss_RegistrySetup( HINSTANCE hinst, int section, int file )
 {
+    /* Must set hInstance before LoadString, otherwise the first call
+       looks up strings in the wrong module and settings never load. */
+    hInstance = hinst;
     if( LoadString(hInstance, section, szSectName, BUF_SIZE) &&
         LoadString(hInstance, file, szFname, BUF_SIZE) ) 
     {
-        hInstance = hinst;
         return TRUE;
     }
     return FALSE;

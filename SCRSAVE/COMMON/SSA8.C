@@ -177,71 +177,53 @@ BOOL ss_A8ImageLoad(void *pvResource, TEXTURE *ptex)
     pal = pdwA8;
     pdwA8 += 256;
 
-    if (ss_PalettedTextureEnabled())
+    /* Always expand 8-bit paletted A8 data to BGRA for modern GPUs.
+       Keep the original indices + palette so animated textures can still
+       rotate in software (ss_SetTexturePalette). */
+    ptex->index_data = malloc(size);
+    ptex->data = malloc(size*sizeof(DWORD));
+    if (ptex->index_data == NULL || ptex->data == NULL)
     {
-        // Allocate data for final image
-        ptex->data = malloc(size);
-        if (ptex->data == NULL)
-        {
-            return FALSE;
-        }
-    
-        ptex->pal_size = 256;
-        ptex->pal = malloc(ptex->pal_size*sizeof(RGBQUAD));
-        if (ptex->pal == NULL)
-        {
-            free(ptex->data);
-            return FALSE;
-        }
-        memcpy(ptex->pal, pal, ptex->pal_size*sizeof(RGBQUAD));
+        if (ptex->index_data) free(ptex->index_data);
+        if (ptex->data) free(ptex->data);
+        ptex->index_data = NULL;
+        ptex->data = NULL;
+        return FALSE;
+    }
 
-        // Unpack 8bpp data into final image
-        if (compress == COMPRESS_NONE)
-        {
-            memcpy(ptex->data, pdwA8, size);
-        }
-        else
-        {
-            HwuRld((HwMem)pdwA8, ptex->data, 1);
-        }
+    ptex->pal_size = 256;
+    ptex->pal = malloc(ptex->pal_size*sizeof(RGBQUAD));
+    if (ptex->pal == NULL)
+    {
+        free(ptex->data);
+        free(ptex->index_data);
+        ptex->data = NULL;
+        ptex->index_data = NULL;
+        return FALSE;
+    }
+    memcpy(ptex->pal, pal, ptex->pal_size*sizeof(RGBQUAD));
 
-        ptex->format = GL_COLOR_INDEX;
-        ptex->components = GL_COLOR_INDEX8_EXT;
+    if (compress == COMPRESS_NONE)
+    {
+        memcpy(ptex->index_data, pdwA8, size);
     }
     else
     {
-        // Allocate data for final image
-        ptex->data = malloc(size*sizeof(DWORD));
-        if (ptex->data == NULL)
-        {
-            return FALSE;
-        }
-    
-        ptex->pal_size = 0;
-        ptex->pal = NULL;
-
-        // Unpack 8bpp data into final image
-        if (compress == COMPRESS_NONE)
-        {
-            DWORD i;
-            BYTE *src;
-            DWORD *dst;
-
-            src = (BYTE *)pdwA8;
-            dst = (DWORD *)ptex->data;
-            for (i = 0; i < size; i++)
-            {
-                *dst++ = pal[*src++];
-            }
-        }
-        else
-        {
-            HwuRldTo32((HwMem)pdwA8, ptex->data, 1, pal);
-        }
-
-        ptex->format = GL_BGRA_EXT;
-        ptex->components = 4;
+        HwuRld((HwMem)pdwA8, ptex->index_data, 1);
     }
+
+    {
+        DWORD i;
+        BYTE *src = ptex->index_data;
+        DWORD *dst = (DWORD *)ptex->data;
+        for (i = 0; i < size; i++)
+        {
+            *dst++ = ((DWORD *)ptex->pal)[src[i]];
+        }
+    }
+
+    ptex->format = GL_BGRA_EXT;
+    ptex->components = 4;
     
     return TRUE;
 }

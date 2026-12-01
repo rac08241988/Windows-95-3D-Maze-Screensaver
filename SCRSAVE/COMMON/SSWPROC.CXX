@@ -7,6 +7,7 @@
 \**************************************************************************/
 
 #include <windows.h>
+#include <mmsystem.h>
 #include <commdlg.h>
 #include <scrnsave.h>
 #include <GL\gl.h>
@@ -27,7 +28,7 @@
 // forward declarations of internal functions
 
 static void ss_TimerProc();
-LONG SS_ScreenSaverProc(HWND, UINT, WPARAM, LPARAM);
+LRESULT WINAPI SS_ScreenSaverProc(HWND, UINT, WPARAM, LPARAM);
 
 LONG 
 FullScreenPaletteManageProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -47,7 +48,7 @@ static void ssw_DeletePalette( PSSW pssw );
 \**************************************************************************/
 
 LRESULT
-ScreenSaverProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+WINAPI ScreenSaverProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     static BOOL bInited = FALSE;
     static UINT idTimer = 0;
@@ -104,6 +105,7 @@ ScreenSaverProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
             // return from here
 
             idTimer = 1;
+            timeBeginPeriod(1);
             SetTimer(hwnd, idTimer, uiTimeOut, 0);
 
 #ifdef SS_DEBUG
@@ -129,6 +131,7 @@ ScreenSaverProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
             if (idTimer) {
                 KillTimer(hwnd, idTimer);
                 idTimer = 0;
+                timeEndPeriod(1);
             }
 
             // Destroy any children of the top level window
@@ -301,8 +304,8 @@ ScreenSaverProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 * Unhandled msgs are sent to DefWindowProc
 \**************************************************************************/
 
-LONG 
-SS_ScreenSaverProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+LRESULT
+WINAPI SS_ScreenSaverProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     HDC hdc;
     PAINTSTRUCT ps;
