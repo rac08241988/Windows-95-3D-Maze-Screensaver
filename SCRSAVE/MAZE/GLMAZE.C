@@ -2,6 +2,8 @@
 #pragma hdrstop
 
 #include <time.h>
+#include <stdio.h>
+#include <string.h>
 #include "mazedlg.h"
 #include <assert.h>
 
@@ -74,26 +76,17 @@ enum {
     TIMER_STOP
 };
 
+extern BOOL gbMazeDepth;
+
 void Draw(void)
 {
-    GLbitfield mask;
-
-    mask = 0;
-    if (maze_options.depth_test)
-    {
-        mask |= GL_DEPTH_BUFFER_BIT;
-    }
-    if (maze_options.render[FLOOR] == RENDER_NONE ||
-        maze_options.render[CEILING] == RENDER_NONE ||
-        maze_options.render[WALLS] == RENDER_NONE ||
-        maze_height < 1.0f)
-    {
-        mask |= GL_COLOR_BUFFER_BIT;
-    }
-    if (mask != 0)
-    {
-        glClear(mask);
-    }
+    /* v1.0.2: always clear.  The original skipped the clear when floor,
+       ceiling and walls were all drawn, relying on them to cover every
+       pixel.  On a wide view the edges were not covered (walls outside the
+       old 90-degree cone were never drawn), so stale back-buffer pixels
+       smeared there as ghosting/trails.  A full clear costs nothing. */
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | (gbMazeDepth ? GL_DEPTH_BUFFER_BIT : 0));
 
     if (maze_options.eye_view)
     {
@@ -442,6 +435,49 @@ static void ApplyLerpedSnap(const RenderSnap *a, const RenderSnap *b, float t)
     }
 }
 
+/* Optional diagnostics: set environment variable SSMAZE_DIAG to a file
+   path and the screen saver writes renderer / depth / vsync / frame-rate
+   info there about 6 seconds after it starts.  Does nothing otherwise. */
+static char gszDiag[MAX_PATH];
+static char gszDiagHead[1024];
+
+static void MazeDiagFrame(LARGE_INTEGER now, LARGE_INTEGER freq)
+{
+    static LARGE_INTEGER t0, tprev;
+    static int frames = 0, done = 0;
+    static double maxdt = 0.0, sumdt = 0.0;
+    double dt, el;
+
+    if( done || !gszDiag[0] )
+        return;
+    if( frames == 0 ) {
+        t0 = tprev = now;
+        frames = 1;
+        return;
+    }
+    dt = (double)(now.QuadPart - tprev.QuadPart) / (double)freq.QuadPart;
+    tprev = now;
+    el = (double)(now.QuadPart - t0.QuadPart) / (double)freq.QuadPart;
+    if( el > 1.0 ) {          /* skip the first second (startup) */
+        static int counted = 0;
+        counted++;
+        sumdt += dt;
+        if( dt > maxdt ) maxdt = dt;
+        if( el > 6.0 ) {
+            FILE *f = fopen( gszDiag, "w" );
+            if( f ) {
+                fputs( gszDiagHead, f );
+                fprintf( f, "frames=%d avg_fps=%.1f avg_ms=%.3f max_ms=%.3f\n",
+                         counted, counted / sumdt, 1000.0*sumdt/counted,
+                         1000.0*maxdt );
+                fclose( f );
+            }
+            done = 1;
+        }
+    }
+    frames++;
+}
+
 static void LogicTick(void)
 {
     int i;
@@ -595,12 +631,15 @@ void Step(void *data)
     ApplyLerpedSnap( &gPrevSnap, &gCurrSnap, alpha );
     Draw();
     ApplyRenderSnap( &gCurrSnap );
+
+    MazeDiagFrame( now, freq );
 }
 
 
 void UpdateModes(void)
 {
-    if (maze_options.depth_test)
+    /* Depth testing is enabled per frame in Render() when available. */
+    if (maze_options.depth_test && gbMazeDepth)
     {
         glEnable(GL_DEPTH_TEST);
     }
@@ -917,7 +956,9 @@ ss_Init( void )
     ss_UpdateFunc( Step );
     ss_ReshapeFunc( Reshape );
 
-    gssc.depthType = (maze_options.depth_test) ? SS_DEPTH16 : SS_DEPTH_NONE;
+    /* v1.0.2: always ask for a depth buffer (the chooser prefers 24-bit
+       on the GPU) so the whole maze can be drawn without edge pop-in. */
+    gssc.depthType = SS_DEPTH16;
 
     // Currently stretch and floater mutex
     gssc.bDoubleBuf = TRUE; // will get turned off if stretch used
@@ -937,6 +978,66 @@ ss_Init( void )
     }
 
     return &gssc;
+}
+
+/* v1.0.2: trilinear mipmaps + anisotropic filtering on every texture.
+   Plain GL_NEAREST minification made distant brick / floor / ceiling
+   texels crawl and shimmer at 1440p, which reads as ghosting and trails
+   when the view glides smoothly at 240 Hz.  Magnification stays
+   GL_NEAREST so walls up close keep the original crisp 1996 texels.
+   GL_GENERATE_MIPMAP keeps the mip chain current when the psychedelic
+   textures re-upload their rotated palette. */
+#ifndef GL_GENERATE_MIPMAP
+#define GL_GENERATE_MIPMAP 0x8191
+#endif
+#ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
+#define GL_TEXTURE_MAX_ANISOTROPY_EXT 0x84FE
+#define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
+#endif
+
+static BOOL gbMipmaps = FALSE;
+
+static void SetupTextureFiltering(void)
+{
+    const char *ver = (const char *)glGetString(GL_VERSION);
+    const char *ext = (const char *)glGetString(GL_EXTENSIONS);
+    int major = 0, minor = 0, i;
+    GLfloat maxAniso = 0.0f;
+
+    if( !ss_TextureObjectsEnabled() )
+        return;
+    if( ver )
+        sscanf( ver, "%d.%d", &major, &minor );
+    if( !(major > 1 || (major == 1 && minor >= 4)) &&
+        !(ext && strstr(ext, "GL_SGIS_generate_mipmap")) )
+        return;
+    if( ext && strstr(ext, "GL_EXT_texture_filter_anisotropic") )
+    {
+        glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &maxAniso);
+        if( maxAniso > 16.0f ) maxAniso = 16.0f;
+    }
+
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    for( i = 0; i < NUM_TEXTURES; i++ )
+    {
+        TEXTURE *pTex = &all_textures[i];
+        if( !pTex->texObj || !pTex->data || pTex->width <= 0 )
+            continue;
+        glBindTexture(GL_TEXTURE_2D, pTex->texObj);
+        glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, GL_TRUE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        if( maxAniso > 1.0f )
+            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, maxAniso);
+        /* Re-specify level 0 so the mip chain is generated now. */
+        glTexImage2D(GL_TEXTURE_2D, 0,
+                     (pTex->components == 4 || pTex->format == GL_BGRA_EXT ||
+                      pTex->format == GL_RGBA) ? GL_RGBA : pTex->components,
+                     pTex->width, pTex->height, 0, pTex->format,
+                     GL_UNSIGNED_BYTE, pTex->data);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    gbMipmaps = TRUE;
 }
 
 /******************************Public*Routine******************************\
@@ -996,16 +1097,50 @@ maze_Init( void *data )
         gTexEnvMode = GL_MODULATE; 
 
     maze_walls_list = glGenLists(1);
+
+    {
+        GLint depthBits = 0;
+        glGetIntegerv(GL_DEPTH_BITS, &depthBits);
+        gbMazeDepth = (depthBits >= 16);
+        maze_options.depth_test = gbMazeDepth;
+    }
     
     UpdateModes();
+
+    SetupTextureFiltering();
 
     /* Lock presentation to the monitor refresh (240 Hz on this machine)
        so the idle render loop in GLSCRNSV.CXX is not an uncapped spin. */
     {
         typedef BOOL (WINAPI *PFNWGLSWAPINTERVALEXTPROC)(int);
+        typedef int (WINAPI *PFNWGLGETSWAPINTERVALEXTPROC)(void);
         PFNWGLSWAPINTERVALEXTPROC pSwapInterval =
             (PFNWGLSWAPINTERVALEXTPROC) wglGetProcAddress("wglSwapIntervalEXT");
+        PFNWGLGETSWAPINTERVALEXTPROC pGetSwapInterval =
+            (PFNWGLGETSWAPINTERVALEXTPROC) wglGetProcAddress("wglGetSwapIntervalEXT");
+        BOOL bSwapOk = FALSE;
         if( pSwapInterval )
-            pSwapInterval(1);
+            bSwapOk = pSwapInterval(1);
+
+        if( GetEnvironmentVariableA( "SSMAZE_DIAG", gszDiag, MAX_PATH ) == 0 ||
+            gszDiag[0] == 0 )
+            gszDiag[0] = 0;
+        else {
+            GLint depthBits = 0, maxAniso = 0;
+            GLint vp[4] = {0,0,0,0};
+            glGetIntegerv(GL_DEPTH_BITS, &depthBits);
+            glGetIntegerv(GL_VIEWPORT, vp);
+            _snprintf( gszDiagHead, sizeof(gszDiagHead)-1,
+                "ssmaze v1.0.2 diag\nrenderer=%s\nvendor=%s\nversion=%s\n"
+                "depth_bits=%d draw_all=%d tex_objects=%d gl11=%d\n"
+                "swap_interval_set=%d swap_interval_now=%d\n"
+                "viewport=%dx%d aspect=%.4f turbo=%d mipmaps=%d\n",
+                (const char *)glGetString(GL_RENDERER),
+                (const char *)glGetString(GL_VENDOR),
+                (const char *)glGetString(GL_VERSION),
+                depthBits, gbMazeDepth, ss_TextureObjectsEnabled(), ss_fOnGL11(),
+                bSwapOk, pGetSwapInterval ? pGetSwapInterval() : -1,
+                vp[2], vp[3], gfAspect, gbTurboMode, gbMipmaps );
+        }
     }
 }

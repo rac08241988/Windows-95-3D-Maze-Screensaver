@@ -46,7 +46,7 @@ if (-not $scr) {
 $destDir = Join-Path $Root 'release-bin'
 New-Item -ItemType Directory -Force -Path $destDir | Out-Null
 $dest = Join-Path $destDir 'ssmaze.scr'
-Copy-Item -Force $scr $dest
+if ((Resolve-Path $scr).Path -ne [IO.Path]::GetFullPath($dest)) { Copy-Item -Force $scr $dest }
 Write-Host "Built $dest"
 Get-Item $dest | Format-List FullName, Length, LastWriteTime
 Get-FileHash $dest -Algorithm SHA256 | Format-List

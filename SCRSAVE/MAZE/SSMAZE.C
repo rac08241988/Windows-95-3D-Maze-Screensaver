@@ -7,6 +7,12 @@
 
 extern float gfAspect;
 
+/* v1.0.2: TRUE when the GL window has a depth buffer.  Then every wall and
+   object in the 12x12 maze is drawn each frame and the depth buffer sorts
+   it out, so nothing can pop in at the edges of a 16:9 / ultrawide view
+   (the original 90-degree raycast cone only covered a 4:3 picture). */
+BOOL gbMazeDepth = FALSE;
+
 float maze_height;
 double view_rot;
 int maze_walls_list;
@@ -278,7 +284,7 @@ typedef struct _PaintObject
     struct _PaintObject *closer;
 } PaintObject;
 
-#define N_PAINT_OBJECTS (4*MAZE_CELLS)
+#define N_PAINT_OBJECTS (N_MAZE_WALLS+4*MAZE_CELLS)
 PaintObject paint[N_PAINT_OBJECTS];
 int npaint;
 
@@ -526,23 +532,51 @@ void TraceCells(FxPt2 *ip, FxVec2 *dp, WallHit *hit)
     hit->flag = iwf;
 }
 
+/* Fallback visibility (no depth buffer): sweep rays all the way around
+   the camera at 0.1 degree spacing.  Covers any aspect ratio and the
+   view_rot roll used by the maze flip, and the fine spacing cannot miss
+   narrow wall slivers at the far end of a corridor.  Walls behind the
+   camera are clipped by the projection anyway. */
+#define TRACE_RAYS 3600
+
 void TraceView(MazeView *vw)
 {
-    FaAngle acc;
     FxVec2 vcc;
     WallHit hit;
     int rc;
+    double a0 = FaFltRadVal(vw->ang);
 
-    acc = FaAdd(vw->ang, FaDeg(VIEW_ANG)/2);
-    
-    for (rc = 0; rc < VIEW_ANG; rc++)
+    for (rc = 0; rc < TRACE_RAYS; rc++)
     {
-        vcc.x = FaCos(acc);
-        vcc.y = FaSin(acc);
-        
+        double a = a0 + (2.0*PI*rc)/TRACE_RAYS;
+        vcc.x = FaCos((FaAngle)a);
+        vcc.y = FaSin((FaAngle)a);
         TraceCells(&vw->pos, &vcc, &hit);
+    }
+}
 
-        acc = FaAdd(acc, -FaDeg(1));
+/* Depth-buffered path: queue every wall exactly once and every object in
+   every cell.  The 12x12 maze is only a few hundred quads. */
+static void AddAllCells(void)
+{
+    int w, c;
+    Cell *cell;
+    Object *obj;
+
+    for (w = 0; w < nwalls && npaint < N_PAINT_OBJECTS; w++)
+    {
+        paint[npaint].type = PO_WALL;
+        paint[npaint].u.wall.wall = &maze[w];
+        npaint++;
+    }
+
+    cell = &maze_cells[0][0];
+    for (c = 0; c < MAZE_CELLS; c++, cell++)
+    {
+        for (obj = cell->contents; obj; obj = obj->next)
+        {
+            AddPaintPartial(obj);
+        }
     }
 }
 
@@ -800,6 +834,11 @@ static void PartialDraw(PaintObject *po, MazeView *vw)
             glEnable(GL_BLEND);
         }
         UseTextureEnv( pp->obj->pTexEnv );
+        if (gbMazeDepth)
+        {
+            glAlphaFunc(GL_GREATER, 0.0f);
+            glEnable(GL_ALPHA_TEST);
+        }
         SetAlphaCol(colors[15]);
         glBegin(GL_POLYGON);
         glNormal3f(cs, sn, 0.0f);
@@ -812,6 +851,7 @@ static void PartialDraw(PaintObject *po, MazeView *vw)
         glTexCoord2f(1.0f, 1.0f);
         glVertex3f(fx, fy, tz);
         glEnd();
+        glDisable(GL_ALPHA_TEST);
         glDisable(GL_TEXTURE_2D);
         if (!maze_options.all_alpha)
         {
@@ -821,8 +861,36 @@ static void PartialDraw(PaintObject *po, MazeView *vw)
         break;
 
     case DRAW_SPECIAL:
+        /* The maze-flipping "gray rock" (icosahedron / octahedron /
+           dodecahedron / tetrahedron from GLAUX).  NT 4 draws it untextured
+           and lit with GL_LIGHT0 and the default GL material (0.8 gray
+           diffuse, 0.2 ambient, no specular), flat shaded, so it reads as a
+           faceted gray polyhedron.  glColor is ignored while lit (no
+           GL_COLOR_MATERIAL) - that is the original look.  Pin every piece
+           of state explicitly so nothing left over from wall/sprite drawing
+           (texture, blend, alpha test, color material, smooth shading) can
+           leak onto it on a modern driver. */
+        {
+            static const GLfloat matAmb[4]  = { 0.2f, 0.2f, 0.2f, 1.0f };
+            static const GLfloat matDiff[4] = { 0.8f, 0.8f, 0.8f, 1.0f };
+            static const GLfloat matZero[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+
+            glDisable(GL_TEXTURE_2D);
+            glDisable(GL_ALPHA_TEST);
+            glDisable(GL_COLOR_MATERIAL);
+            if (!maze_options.all_alpha)
+                glDisable(GL_BLEND);
+            glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, matAmb);
+            glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, matDiff);
+            glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, matZero);
+            glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, matZero);
+            glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, 0.0f);
+        }
         SetAlphaCol(colors[pp->obj->col]);
     
+        glShadeModel(GL_FLAT);
+        glFrontFace(GL_CCW);
+        glCullFace(GL_BACK);
         glEnable(GL_AUTO_NORMAL);
         glEnable(GL_NORMALIZE);
         glEnable(GL_LIGHTING);
@@ -952,6 +1020,17 @@ void Render(MazeView *vw)
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
 
+    if (gbMazeDepth)
+    {
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LEQUAL);
+        glDepthMask(GL_TRUE);
+    }
+    else
+    {
+        glDisable(GL_DEPTH_TEST);
+    }
+
     RenderZPlane(maze_options.render[FLOOR], &gTexEnv[TEX_FLOOR], FLOOR_SET, 0.0f);
     RenderZPlane(maze_options.render[CEILING], &gTexEnv[TEX_CEILING], CEILING_SET, 1.0f);
         
@@ -999,6 +1078,9 @@ void Render(MazeView *vw)
     {
         glDisable(GL_TEXTURE_2D);
     }
+
+    /* The 2D overlay map is drawn afterwards without depth. */
+    glDisable(GL_DEPTH_TEST);
 }
 
 void InitPaint(void)
@@ -1018,7 +1100,10 @@ void InitPaint(void)
 void DrawMaze(MazeView *vw)
 {
     InitPaint();
-    TraceView(vw);
+    if (gbMazeDepth)
+        AddAllCells();
+    else
+        TraceView(vw);
     Render(vw);
 }
 

@@ -20,6 +20,10 @@ The original 3D Maze screensaver and its assets are © Microsoft Corporation. Th
 3. **RGBA textures for modern GPUs** — paletted `TEX_A8` / `GL_COLOR_INDEX` uploads are expanded to `GL_BGRA` / `GL_RGBA`. Transparency on the start button, smiley, and OpenGL logo is preserved. Psychedelic / animated textures still cycle by rotating the palette in software and re-uploading. Each surface uses its own texture object so walls no longer swap with the ceiling.
 4. **Classic speed, high frame rate** — maze logic (walking, turning, flipping, rats, spinning objects, palette animation) runs at a fixed **22 steps per second**, matching the classic Windows 95 / NT 4 feel (~0.82 s to cross a cell or complete a 90° turn). Each displayed frame **interpolates** between the previous and current logic states, and the render loop is vsync-locked so the picture stays silky at the monitor refresh (up to 240 Hz). Drawing is never throttled down to 22 FPS.
 
+5. **No pop-in at the screen edges (v1.0.2)** — the 1996 renderer only raycast a 90° cone, which covers a 4:3 picture; on 16:9 (≈121° wide) or ultrawide the walls, corners, and sprites at the left/right edges popped in late. The maze is now drawn whole every frame with a 24-bit depth buffer (it is only 12×12 cells), using the interpolated camera, so nothing can pop in at any aspect ratio. A 360° fine-ray fallback is kept for drivers without a depth buffer.
+6. **Crisp motion at 240 Hz (v1.0.2)** — the frame is fully cleared every refresh (stale back-buffer pixels at the uncovered edges were smearing as ghost trails), textures use trilinear mipmaps with 16× anisotropic filtering so distant bricks no longer crawl and shimmer (close-up texels stay sharp, nearest-neighbor magnification as in the original), and the 1996 GL-version check that disabled texture objects on modern drivers ("4.6.0" is not "1.1") is fixed.
+7. **Steady, faithful gray rocks (v1.0.2)** — the spinning maze-flipping polyhedra no longer flicker or shake against nearby walls (depth-tested instead of painter-sorted), stay interpolated with the camera, and are drawn with explicitly pinned state so they keep the original NT 4 look: untextured, flat-shaded gray with the default GL material lit by the maze light.
+
 The original **Maze Setup** dialog (`ssmaze.scr /c`, or Settings in Screen Saver Settings) is unchanged: wall / floor / ceiling textures (including custom 128×128 BMPs), Full Screen, Size, overlay map, rat, and image quality.
 
 ## Install (Windows 10 / 11)
@@ -46,6 +50,22 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-ssmaze.ps1
 The compiled screensaver is written to `release-bin\ssmaze.scr`.
 
 You can also open `winnt4sdk-screensavers.sln` and build the **MAZE** project, configuration **Release|Win32**.
+
+## Changelog
+
+- **v1.0.2** — Draw the whole maze with depth testing (no wall/corner/sprite pop-in at 16:9 or ultrawide edges); full clear every frame; trilinear mipmaps + anisotropic filtering; texture objects re-enabled on modern GL; GPU (non-GDI) pixel format with 24-bit depth preferred; gray polyhedra steady and faithful to the original look.
+- **v1.0.1** — Maze logic at the classic 22 steps/sec with display-rate interpolation (smooth at 240 Hz).
+- **v1.0.0** — 16:9 Hor+ projection, native-resolution Full Screen, RGBA textures for modern GPUs.
+
+## Tested On
+
+- CPU: AMD Ryzen 7 5800X3D
+- GPU: NVIDIA GeForce RTX 3070 Ti (8 GB)
+- RAM: 32 GB dual-channel
+- Storage: NVMe SSD
+- OS: Windows and AtlasOS
+- Graphics APIs: Vulkan and OpenGL
+- Display: 2560×1440 (16:9) at 240 Hz
 
 ## License and credits
 

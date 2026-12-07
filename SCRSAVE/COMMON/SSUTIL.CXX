@@ -55,6 +55,8 @@ SSU_ChoosePixelFormat( HDC hdc, int flags )
     else if( SS_HAS_DEPTH32(flags) )
         cDepthBits = 32;
 
+    int iGeneric = 0;   // first unaccelerated (GDI software) match
+    int iShallow = 0;   // first accelerated match with < 24 depth bits
     int i = 1;
     do
     {
@@ -93,9 +95,27 @@ SSU_ChoosePixelFormat( HDC hdc, int flags )
             (pfd.dwFlags & PFD_NEED_SYSTEM_PALETTE) )
             continue;
 
+        /* Never settle for Microsoft's GDI software renderer when the GPU
+           driver offers a matching format (it would crawl at 1440p). */
+        if( !(flags & SS_GENERIC_UNACCELERATED_BIT) &&
+            (pfd.dwFlags & PFD_GENERIC_FORMAT) &&
+            !(pfd.dwFlags & PFD_GENERIC_ACCELERATED) ) {
+            if( !iGeneric &&
+                (!cDepthBits || pfd.cDepthBits >= cDepthBits) )
+                iGeneric = i;
+            continue;
+        }
+
         if( cDepthBits ) {
             if( pfd.cDepthBits < cDepthBits )
                 continue;
+            /* Prefer a 24+ bit depth buffer (16-bit z-fights with the
+               maze's 0.01 near plane). */
+            if( pfd.cDepthBits < 24 ) {
+                if( !iShallow )
+                    iShallow = i;
+                continue;
+            }
         } else {
             // No depth buffer required, but use it if nothing better
             if( pfd.cDepthBits ) {
@@ -109,9 +129,15 @@ SSU_ChoosePixelFormat( HDC hdc, int flags )
 
     } while (++i <= MaxPFDs);
     
+    if( iShallow )
+        return iShallow;
+
     if( iBest )
         // not an exact match, but good enough
         return iBest;
+
+    if( iGeneric )
+        return iGeneric;
 
     // If we reach here, we have failed to find a suitable pixel format.
     // See if the system can find us one.
@@ -271,7 +297,14 @@ ss_QueryGLVersion( void )
 {
     // Get GL version
 
-    if( strstr( (char *) glGetString(GL_VERSION), "1.1") ) {
+    /* The 1996 check was strstr(version, "1.1"), which is FALSE on modern
+       drivers ("4.6.0 NVIDIA ...") unless the driver build number happens to
+       contain "1.1".  Anything >= 1.1 has texture objects and GL_REPLACE. */
+    const char *ver = (const char *) glGetString(GL_VERSION);
+    int major = 0, minor = 0;
+    if( ver )
+        sscanf( ver, "%d.%d", &major, &minor );
+    if( major > 1 || (major == 1 && minor >= 1) ) {
         gbGLv1_1 = TRUE;
         gbTextureObjects = TRUE;
     } else {
